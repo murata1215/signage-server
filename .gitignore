@@ -1,0 +1,8 @@
+node_modules/
+db/database.sqlite
+db/database.sqlite-wal
+db/database.sqlite-shm
+uploads/
+.devrelay/
+.devrelay-output/
+.devrelay-files/

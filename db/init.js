@@ -1,0 +1,92 @@
+/**
+ * @file db/init.js
+ * @description データベース初期化スクリプト。
+ * SQLite データベースを作成し、スキーマを適用し、初期データを投入する。
+ *
+ * 実行方法: node db/init.js
+ * または: npm run db:init
+ *
+ * 処理の流れ:
+ *   1. SQLite データベースファイルを作成（既に存在する場合はそのまま使用）
+ *   2. schema.sql を読み込んでテーブルを作成
+ *   3. admin ユーザーのパスワードを bcrypt でハッシュ化
+ *   4. seed.sql を読み込んで初期データを投入（ハッシュ値を動的に埋め込む）
+ */
+
+const Database = require('better-sqlite3');
+const bcrypt = require('bcrypt');
+const fs = require('fs');
+const path = require('path');
+const config = require('../config');
+
+/**
+ * データベースを初期化するメイン関数
+ * @returns {void}
+ */
+function initDatabase() {
+  console.log('=== データベース初期化開始 ===');
+
+  // データベースファイルの保存先ディレクトリを確認・作成
+  const dbDir = path.dirname(config.dbPath);
+  if (!fs.existsSync(dbDir)) {
+    fs.mkdirSync(dbDir, { recursive: true });
+    console.log(`ディレクトリ作成: ${dbDir}`);
+  }
+
+  // SQLite データベースに接続（ファイルが存在しない場合は自動作成される）
+  const db = new Database(config.dbPath);
+  console.log(`データベース接続: ${config.dbPath}`);
+
+  try {
+    // スキーマファイルを読み込んで実行
+    const schemaPath = path.join(__dirname, 'schema.sql');
+    const schemaSql = fs.readFileSync(schemaPath, 'utf-8');
+    db.exec(schemaSql);
+    console.log('スキーマ適用完了');
+
+    // admin ユーザーのパスワードを bcrypt でハッシュ化
+    // saltRounds=10 は一般的な推奨値
+    const adminPassword = 'admin';
+    const saltRounds = 10;
+    const passwordHash = bcrypt.hashSync(adminPassword, saltRounds);
+    console.log('admin パスワードハッシュ生成完了');
+
+    // seed.sql を読み込み、プレースホルダをハッシュ値に置き換えて実行
+    // ※ INSERT OR IGNORE は PRIMARY KEY / UNIQUE 制約の衝突時のみ機能するため、
+    //    schedules テーブルの global レコードは事前に存在チェックを行う
+    const seedPath = path.join(__dirname, 'seed.sql');
+    let seedSql = fs.readFileSync(seedPath, 'utf-8');
+    seedSql = seedSql.replace('__BCRYPT_HASH_PLACEHOLDER__', passwordHash);
+
+    // admin ユーザーの INSERT は INSERT OR IGNORE なので安全に実行可能
+    // ただし global スケジュールは UNIQUE 制約がないため、手動で重複チェックする
+    const existingGlobal = db.prepare("SELECT COUNT(*) as count FROM schedules WHERE scope = 'global'").get();
+    if (existingGlobal.count > 0) {
+      // global スケジュールが既に存在する場合は、スケジュール INSERT 行を除外
+      seedSql = seedSql.replace(/INSERT OR IGNORE INTO schedules[^;]*;/s, '-- (global スケジュールは既に存在するためスキップ)');
+      console.log('全社スケジュール: 既存のレコードを使用');
+    }
+
+    db.exec(seedSql);
+    console.log('初期データ投入完了');
+
+    // 投入結果を確認
+    const userCount = db.prepare('SELECT COUNT(*) as count FROM users').get();
+    const scheduleCount = db.prepare('SELECT COUNT(*) as count FROM schedules').get();
+    console.log(`  ユーザー数: ${userCount.count}`);
+    console.log(`  スケジュール数: ${scheduleCount.count}`);
+
+    console.log('=== データベース初期化完了 ===');
+    console.log('');
+    console.log('初期アカウント:');
+    console.log('  ユーザー名: admin');
+    console.log('  パスワード: admin');
+    console.log('  ※ 初回ログイン後にパスワードを変更してください');
+  } finally {
+    // データベース接続を閉じる
+    db.close();
+  }
+}
+
+// スクリプトとして直接実行された場合に初期化を実行
+initDatabase();

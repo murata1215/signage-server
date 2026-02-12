@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>コンテンツ管理 - サイネージ管理</title>
+  <link rel="stylesheet" href="/admin/css/admin.css">
+</head>
+<body>
+  <div class="header">
+    <h1>サイネージ管理</h1>
+    <div class="header-right">
+      <span class="user-info"></span>
+      <button class="logout-btn" onclick="logout()">ログアウト</button>
+    </div>
+  </div>
+
+  <div class="nav">
+    <a href="/admin/index.html">ダッシュボード</a>
+    <a href="/admin/users.html" class="nav-admin-only">ユーザー管理</a>
+    <a href="/admin/offices.html" class="nav-admin-only">拠点管理</a>
+    <a href="/admin/clients.html">端末管理</a>
+    <a href="/admin/contents.html" class="active">コンテンツ管理</a>
+    <a href="/admin/schedule.html">スケジュール</a>
+  </div>
+
+  <div class="main">
+    <h2 class="page-title">コンテンツ管理</h2>
+
+    <div class="toolbar">
+      <div></div>
+      <button class="btn btn-primary" onclick="showCreateModal()">+ 新規コンテンツ</button>
+    </div>
+
+    <div class="card">
+      <div class="table-wrapper">
+        <table>
+          <thead>
+            <tr>
+              <th>ID</th>
+              <th>コンテンツ名</th>
+              <th>種別</th>
+              <th>URL / ファイル</th>
+              <th>ページ秒数</th>
+              <th>プロキシ</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody id="contents-table">
+            <tr><td colspan="7" class="loading">読み込み中...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- 新規作成モーダル -->
+  <div class="modal-overlay" id="create-modal">
+    <div class="modal">
+      <h3 class="modal-title">新規コンテンツ</h3>
+      <form id="create-form">
+        <div class="form-group">
+          <label for="create-name">コンテンツ名</label>
+          <input type="text" id="create-name" required placeholder="例: 全社お知らせ">
+        </div>
+        <div class="form-group">
+          <label>種別</label>
+          <div style="display: flex; gap: 16px; margin-top: 4px;">
+            <label><input type="radio" name="create-type" value="pdf" checked onchange="onTypeChange()"> PDF</label>
+            <label><input type="radio" name="create-type" value="web" onchange="onTypeChange()"> Web URL</label>
+          </div>
+        </div>
+        <!-- PDF 用フィールド -->
+        <div class="form-group" id="create-file-group">
+          <label for="create-file">PDF ファイル</label>
+          <input type="file" id="create-file" accept=".pdf">
+        </div>
+        <!-- Web URL 用フィールド -->
+        <div class="form-group hidden" id="create-url-group">
+          <label for="create-url">URL</label>
+          <input type="url" id="create-url" placeholder="https://example.com">
+        </div>
+        <div class="form-group" id="create-duration-group">
+          <label for="create-duration">PDF ページ表示秒数</label>
+          <input type="number" id="create-duration" value="10" min="1" max="300">
+        </div>
+        <div class="form-group">
+          <label>
+            <input type="checkbox" id="create-proxy" onchange="onProxyChange('create')"> プロキシを使用
+          </label>
+        </div>
+        <div class="form-group hidden" id="create-proxy-url-group">
+          <label for="create-proxy-url">プロキシ URL</label>
+          <input type="url" id="create-proxy-url" placeholder="http://proxy.example.com:8080">
+        </div>
+        <div class="form-actions">
+          <button type="submit" class="btn btn-primary">登録</button>
+          <button type="button" class="btn btn-secondary" onclick="closeModal('create-modal')">キャンセル</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 編集モーダル -->
+  <div class="modal-overlay" id="edit-modal">
+    <div class="modal">
+      <h3 class="modal-title">コンテンツ編集</h3>
+      <form id="edit-form">
+        <input type="hidden" id="edit-id">
+        <div class="form-group">
+          <label for="edit-name">コンテンツ名</label>
+          <input type="text" id="edit-name" required>
+        </div>
+        <div class="form-group">
+          <label for="edit-duration">PDF ページ表示秒数</label>
+          <input type="number" id="edit-duration" min="1" max="300">
+        </div>
+        <div class="form-group">
+          <label>
+            <input type="checkbox" id="edit-proxy" onchange="onProxyChange('edit')"> プロキシを使用
+          </label>
+        </div>
+        <div class="form-group hidden" id="edit-proxy-url-group">
+          <label for="edit-proxy-url">プロキシ URL</label>
+          <input type="url" id="edit-proxy-url">
+        </div>
+        <div class="form-actions">
+          <button type="submit" class="btn btn-primary">更新</button>
+          <button type="button" class="btn btn-secondary" onclick="closeModal('edit-modal')">キャンセル</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="/admin/js/api.js"></script>
+  <script src="/admin/js/auth.js"></script>
+  <script>
+    (async () => {
+      await checkAuth();
+      setActiveNav();
+      await loadContents();
+    })();
+
+    /** コンテンツ一覧を取得して表示 */
+    async function loadContents() {
+      try {
+        const data = await api.get('/api/contents');
+        const tbody = document.getElementById('contents-table');
+
+        if (data.contents.length === 0) {
+          tbody.innerHTML = '<tr><td colspan="7" class="text-center">コンテンツが登録されていません</td></tr>';
+          return;
+        }
+
+        tbody.innerHTML = data.contents.map(c => {
+          const typeBadge = `<span class="badge badge-${c.type}">${c.type.toUpperCase()}</span>`;
+          const urlOrFile = c.type === 'web'
+            ? `<a href="${escapeHtml(c.url)}" target="_blank" style="font-size:12px;">${escapeHtml(c.url)}</a>`
+            : (c.file_path ? `<span style="font-size:12px;">${escapeHtml(c.file_path)}</span>` : '—');
+          const proxy = c.use_proxy ? 'あり' : '—';
+
+          return `
+            <tr>
+              <td>${c.id}</td>
+              <td>${escapeHtml(c.name)}</td>
+              <td>${typeBadge}</td>
+              <td>${urlOrFile}</td>
+              <td>${c.pdf_page_duration || '—'}</td>
+              <td>${proxy}</td>
+              <td>
+                <button class="btn btn-secondary btn-sm" onclick='showEditContentModal(${JSON.stringify(c)})'>編集</button>
+                <button class="btn btn-danger btn-sm" onclick="deleteContent(${c.id}, '${escapeHtml(c.name)}')">削除</button>
+              </td>
+            </tr>
+          `;
+        }).join('');
+      } catch (err) {
+        showAlert(err.message, 'error');
+      }
+    }
+
+    /** 種別ラジオボタン変更時: PDF/Web 用フィールドの表示切替 */
+    function onTypeChange() {
+      const type = document.querySelector('input[name="create-type"]:checked').value;
+      document.getElementById('create-file-group').classList.toggle('hidden', type !== 'pdf');
+      document.getElementById('create-url-group').classList.toggle('hidden', type !== 'web');
+      document.getElementById('create-duration-group').classList.toggle('hidden', type !== 'pdf');
+    }
+
+    /** プロキシチェックボックス変更時 */
+    function onProxyChange(prefix) {
+      const checked = document.getElementById(`${prefix}-proxy`).checked;
+      document.getElementById(`${prefix}-proxy-url-group`).classList.toggle('hidden', !checked);
+    }
+
+    function showCreateModal() {
+      document.getElementById('create-name').value = '';
+      document.querySelector('input[name="create-type"][value="pdf"]').checked = true;
+      document.getElementById('create-file').value = '';
+      document.getElementById('create-url').value = '';
+      document.getElementById('create-duration').value = '10';
+      document.getElementById('create-proxy').checked = false;
+      document.getElementById('create-proxy-url').value = '';
+      onTypeChange();
+      onProxyChange('create');
+      document.getElementById('create-modal').classList.add('active');
+    }
+
+    function showEditContentModal(content) {
+      document.getElementById('edit-id').value = content.id;
+      document.getElementById('edit-name').value = content.name;
+      document.getElementById('edit-duration').value = content.pdf_page_duration || '';
+      document.getElementById('edit-proxy').checked = !!content.use_proxy;
+      document.getElementById('edit-proxy-url').value = content.proxy_url || '';
+      onProxyChange('edit');
+      document.getElementById('edit-modal').classList.add('active');
+    }
+
+    function closeModal(modalId) {
+      document.getElementById(modalId).classList.remove('active');
+    }
+
+    /** 新規作成フォーム送信 */
+    document.getElementById('create-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const type = document.querySelector('input[name="create-type"]:checked').value;
+      const formData = new FormData();
+      formData.append('name', document.getElementById('create-name').value);
+      formData.append('type', type);
+
+      if (type === 'pdf') {
+        const fileInput = document.getElementById('create-file');
+        if (!fileInput.files[0]) {
+          showAlert('PDF ファイルを選択してください', 'error');
+          return;
+        }
+        formData.append('file', fileInput.files[0]);
+        formData.append('pdf_page_duration', document.getElementById('create-duration').value);
+      } else {
+        formData.append('url', document.getElementById('create-url').value);
+      }
+
+      formData.append('use_proxy', document.getElementById('create-proxy').checked ? '1' : '');
+      if (document.getElementById('create-proxy').checked) {
+        formData.append('proxy_url', document.getElementById('create-proxy-url').value);
+      }
+
+      try {
+        await api.postForm('/api/contents', formData);
+        showAlert('コンテンツを登録しました', 'success');
+        closeModal('create-modal');
+        await loadContents();
+      } catch (err) {
+        showAlert(err.message, 'error');
+      }
+    });
+
+    /** 編集フォーム送信 */
+    document.getElementById('edit-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const editId = document.getElementById('edit-id').value;
+      try {
+        await api.put(`/api/contents/${editId}`, {
+          name: document.getElementById('edit-name').value,
+          pdf_page_duration: document.getElementById('edit-duration').value || null,
+          use_proxy: document.getElementById('edit-proxy').checked,
+          proxy_url: document.getElementById('edit-proxy-url').value || null
+        });
+        showAlert('コンテンツを更新しました', 'success');
+        closeModal('edit-modal');
+        await loadContents();
+      } catch (err) {
+        showAlert(err.message, 'error');
+      }
+    });
+
+    async function deleteContent(contentId, name) {
+      if (!confirm(`コンテンツ「${name}」を削除しますか？`)) return;
+      try {
+        await api.delete(`/api/contents/${contentId}`);
+        showAlert('コンテンツを削除しました', 'success');
+        await loadContents();
+      } catch (err) {
+        showAlert(err.message, 'error');
+      }
+    }
+  </script>
+</body>
+</html>

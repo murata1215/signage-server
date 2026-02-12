@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>スケジュール編集 - サイネージ管理</title>
+  <link rel="stylesheet" href="/admin/css/admin.css">
+</head>
+<body>
+  <div class="header">
+    <h1>サイネージ管理</h1>
+    <div class="header-right">
+      <span class="user-info"></span>
+      <button class="logout-btn" onclick="logout()">ログアウト</button>
+    </div>
+  </div>
+
+  <div class="nav">
+    <a href="/admin/index.html">ダッシュボード</a>
+    <a href="/admin/users.html" class="nav-admin-only">ユーザー管理</a>
+    <a href="/admin/offices.html" class="nav-admin-only">拠点管理</a>
+    <a href="/admin/clients.html">端末管理</a>
+    <a href="/admin/contents.html">コンテンツ管理</a>
+    <a href="/admin/schedule.html" class="active">スケジュール</a>
+  </div>
+
+  <div class="main">
+    <h2 class="page-title">スケジュール編集</h2>
+
+    <!-- ============================================================
+         スケジュール種別の切替タブ
+         全社共通スケジュールと端末個別スケジュールを切り替える
+         ============================================================ -->
+    <div class="card mb-4">
+      <div style="display: flex; gap: 16px; align-items: center;">
+        <label>
+          <input type="radio" name="schedule-type" value="global" checked onchange="onScheduleTypeChange()">
+          全社共通スケジュール
+        </label>
+        <label>
+          <input type="radio" name="schedule-type" value="client" onchange="onScheduleTypeChange()">
+          端末個別スケジュール
+        </label>
+        <!-- 端末選択（個別スケジュール時のみ表示） -->
+        <select id="client-select" class="hidden" onchange="loadSchedule()" style="min-width: 200px;">
+          <option value="">端末を選択</option>
+        </select>
+      </div>
+    </div>
+
+    <!-- ============================================================
+         スケジュール編集フォーム
+         ============================================================ -->
+    <div class="card" id="schedule-editor">
+      <div class="card-title">
+        <span id="schedule-title">全社共通スケジュール</span>
+        <span id="schedule-version" style="font-size: 12px; color: #6b7280; margin-left: 8px;"></span>
+      </div>
+
+      <!-- 再生時間帯設定 -->
+      <div style="display: flex; gap: 16px; align-items: center; margin-bottom: 20px;">
+        <div class="form-group" style="margin-bottom: 0;">
+          <label for="play-start">再生開始時刻</label>
+          <input type="time" id="play-start" value="07:00">
+        </div>
+        <span style="margin-top: 20px;">〜</span>
+        <div class="form-group" style="margin-bottom: 0;">
+          <label for="play-end">再生終了時刻</label>
+          <input type="time" id="play-end" value="20:00">
+        </div>
+        <div class="form-group" style="margin-bottom: 0; margin-top: 20px;">
+          <label>
+            <input type="checkbox" id="schedule-active" checked> 有効
+          </label>
+        </div>
+      </div>
+
+      <!-- コンテンツリスト -->
+      <div class="card-title">コンテンツ一覧（上から順に再生）</div>
+      <div id="schedule-contents">
+        <p class="text-center" style="color: #6b7280; padding: 20px;">コンテンツがありません</p>
+      </div>
+
+      <!-- ボタン群 -->
+      <div style="display: flex; gap: 8px; margin-top: 16px;">
+        <button class="btn btn-secondary" onclick="showAddContentModal()">+ コンテンツ追加</button>
+        <button class="btn btn-primary" onclick="saveSchedule()">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- コンテンツ追加モーダル -->
+  <div class="modal-overlay" id="add-content-modal">
+    <div class="modal">
+      <h3 class="modal-title">コンテンツを追加</h3>
+      <div class="form-group">
+        <label for="add-content-select">コンテンツ</label>
+        <select id="add-content-select">
+          <option value="">選択してください</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label for="add-duration">表示時間（秒）</label>
+        <input type="number" id="add-duration" value="30" min="1" max="600">
+      </div>
+      <div class="form-actions">
+        <button class="btn btn-primary" onclick="addContent()">追加</button>
+        <button class="btn btn-secondary" onclick="closeAddModal()">キャンセル</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/admin/js/api.js"></script>
+  <script src="/admin/js/auth.js"></script>
+  <script>
+    /** 現在編集中のスケジュールコンテンツ配列 */
+    let scheduleContents = [];
+    /** 登録済みコンテンツ一覧 */
+    let allContents = [];
+    /** 端末一覧 */
+    let clients = [];
+
+    (async () => {
+      await checkAuth();
+      setActiveNav();
+      await Promise.all([loadAllContents(), loadClients()]);
+      await loadSchedule();
+    })();
+
+    /** 登録済みコンテンツ一覧を取得 */
+    async function loadAllContents() {
+      try {
+        const data = await api.get('/api/contents');
+        allContents = data.contents;
+      } catch (err) {
+        console.error('コンテンツ一覧取得エラー:', err);
+      }
+    }
+
+    /** 端末一覧を取得してセレクトボックスに反映 */
+    async function loadClients() {
+      try {
+        const data = await api.get('/api/clients');
+        clients = data.clients;
+        const select = document.getElementById('client-select');
+        select.innerHTML = '<option value="">端末を選択</option>' +
+          clients.map(c => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join('');
+      } catch (err) {
+        console.error('端末一覧取得エラー:', err);
+      }
+    }
+
+    /** スケジュール種別切替時の処理 */
+    function onScheduleTypeChange() {
+      const type = document.querySelector('input[name="schedule-type"]:checked').value;
+      const clientSelect = document.getElementById('client-select');
+
+      if (type === 'global') {
+        clientSelect.classList.add('hidden');
+        document.getElementById('schedule-title').textContent = '全社共通スケジュール';
+
+        // admin/hq 以外はグローバルスケジュール編集不可
+        if (currentUser && currentUser.role === 'branch') {
+          showAlert('全社スケジュールの編集権限がありません', 'error');
+          return;
+        }
+        loadSchedule();
+      } else {
+        clientSelect.classList.remove('hidden');
+        document.getElementById('schedule-title').textContent = '端末個別スケジュール';
+        // 端末が選択されたら loadSchedule が呼ばれる
+        scheduleContents = [];
+        renderScheduleContents();
+      }
+    }
+
+    /** スケジュールを API から取得して表示 */
+    async function loadSchedule() {
+      const type = document.querySelector('input[name="schedule-type"]:checked').value;
+
+      try {
+        let data;
+        if (type === 'global') {
+          data = await api.get('/api/schedules/global');
+        } else {
+          const clientId = document.getElementById('client-select').value;
+          if (!clientId) return;
+          data = await api.get(`/api/schedules/client/${clientId}`);
+        }
+
+        if (data.schedule) {
+          document.getElementById('play-start').value = data.schedule.play_start_time;
+          document.getElementById('play-end').value = data.schedule.play_end_time;
+          document.getElementById('schedule-active').checked = !!data.schedule.is_active;
+          document.getElementById('schedule-version').textContent = `(version: ${data.schedule.version})`;
+
+          // コンテンツ一覧を設定
+          scheduleContents = (data.schedule.contents || []).map(c => ({
+            content_id: c.content_id,
+            name: c.name,
+            type: c.type,
+            display_order: c.display_order,
+            duration_seconds: c.duration_seconds
+          }));
+        } else {
+          // スケジュールが存在しない場合はデフォルト値
+          document.getElementById('play-start').value = '07:00';
+          document.getElementById('play-end').value = '20:00';
+          document.getElementById('schedule-active').checked = true;
+          document.getElementById('schedule-version').textContent = '';
+          scheduleContents = [];
+        }
+
+        renderScheduleContents();
+      } catch (err) {
+        console.error('スケジュール取得エラー:', err);
+        showAlert(err.message, 'error');
+      }
+    }
+
+    /** スケジュールコンテンツのリストを描画 */
+    function renderScheduleContents() {
+      const container = document.getElementById('schedule-contents');
+
+      if (scheduleContents.length === 0) {
+        container.innerHTML = '<p class="text-center" style="color: #6b7280; padding: 20px;">コンテンツがありません</p>';
+        return;
+      }
+
+      container.innerHTML = scheduleContents.map((item, index) => `
+        <div class="schedule-item">
+          <span class="order-num">${index + 1}</span>
+          <span class="content-name">${escapeHtml(item.name)}</span>
+          <span class="content-type"><span class="badge badge-${item.type}">${item.type.toUpperCase()}</span></span>
+          <input type="number" class="duration-input" value="${item.duration_seconds}" min="1" max="600"
+                 onchange="updateDuration(${index}, this.value)" title="表示秒数">
+          <span>秒</span>
+          <div class="actions">
+            <button onclick="moveUp(${index})" ${index === 0 ? 'disabled' : ''} title="上へ移動">↑</button>
+            <button onclick="moveDown(${index})" ${index === scheduleContents.length - 1 ? 'disabled' : ''} title="下へ移動">↓</button>
+            <button onclick="removeContent(${index})" title="削除">✕</button>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    /** コンテンツの表示時間を更新 */
+    function updateDuration(index, value) {
+      scheduleContents[index].duration_seconds = parseInt(value) || 30;
+    }
+
+    /** コンテンツを上に移動 */
+    function moveUp(index) {
+      if (index === 0) return;
+      [scheduleContents[index - 1], scheduleContents[index]] =
+        [scheduleContents[index], scheduleContents[index - 1]];
+      renderScheduleContents();
+    }
+
+    /** コンテンツを下に移動 */
+    function moveDown(index) {
+      if (index >= scheduleContents.length - 1) return;
+      [scheduleContents[index], scheduleContents[index + 1]] =
+        [scheduleContents[index + 1], scheduleContents[index]];
+      renderScheduleContents();
+    }
+
+    /** コンテンツをリストから削除 */
+    function removeContent(index) {
+      scheduleContents.splice(index, 1);
+      renderScheduleContents();
+    }
+
+    /** コンテンツ追加モーダルを表示 */
+    function showAddContentModal() {
+      const select = document.getElementById('add-content-select');
+      select.innerHTML = '<option value="">選択してください</option>' +
+        allContents.map(c =>
+          `<option value="${c.id}">${escapeHtml(c.name)}（${c.type.toUpperCase()}）</option>`
+        ).join('');
+      document.getElementById('add-duration').value = '30';
+      document.getElementById('add-content-modal').classList.add('active');
+    }
+
+    function closeAddModal() {
+      document.getElementById('add-content-modal').classList.remove('active');
+    }
+
+    /** コンテンツをスケジュールに追加 */
+    function addContent() {
+      const select = document.getElementById('add-content-select');
+      const contentId = parseInt(select.value);
+      if (!contentId) {
+        showAlert('コンテンツを選択してください', 'error');
+        return;
+      }
+
+      const content = allContents.find(c => c.id === contentId);
+      if (!content) return;
+
+      const duration = parseInt(document.getElementById('add-duration').value) || 30;
+
+      scheduleContents.push({
+        content_id: content.id,
+        name: content.name,
+        type: content.type,
+        display_order: scheduleContents.length + 1,
+        duration_seconds: duration
+      });
+
+      renderScheduleContents();
+      closeAddModal();
+    }
+
+    /** スケジュールを保存 */
+    async function saveSchedule() {
+      const type = document.querySelector('input[name="schedule-type"]:checked').value;
+
+      // コンテンツの display_order を再割り当て
+      const contents = scheduleContents.map((item, index) => ({
+        content_id: item.content_id,
+        display_order: index + 1,
+        duration_seconds: item.duration_seconds
+      }));
+
+      const body = {
+        play_start_time: document.getElementById('play-start').value,
+        play_end_time: document.getElementById('play-end').value,
+        is_active: document.getElementById('schedule-active').checked,
+        contents
+      };
+
+      try {
+        if (type === 'global') {
+          await api.put('/api/schedules/global', body);
+        } else {
+          const clientId = document.getElementById('client-select').value;
+          if (!clientId) {
+            showAlert('端末を選択してください', 'error');
+            return;
+          }
+          await api.put(`/api/schedules/client/${clientId}`, body);
+        }
+        showAlert('スケジュールを保存しました', 'success');
+        await loadSchedule();
+      } catch (err) {
+        showAlert(err.message, 'error');
+      }
+    }
+  </script>
+</body>
+</html>
