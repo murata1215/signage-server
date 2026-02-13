@@ -492,6 +492,23 @@ tbody tr:hover {
   color: #374151;
 }
 
+/* ドラッグ＆ドロップ: 掴めることを示すカーソル */
+.schedule-item[draggable="true"] {
+  cursor: grab;
+  transition: opacity 0.2s, border-color 0.2s;
+}
+
+/* ドラッグ＆ドロップ: ドラッグ中は半透明 */
+.schedule-item.dragging {
+  opacity: 0.3;
+}
+
+/* ドラッグ＆ドロップ: ドロップ先のハイライト（上部に青線） */
+.schedule-item.drag-over {
+  border-top: 3px solid #2563eb;
+  margin-top: -3px;
+}
+
 /* ============================================================
    ローディング
    ============================================================ */

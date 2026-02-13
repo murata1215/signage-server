@@ -38,7 +38,7 @@ sudo apt install -y build-essential
 ### インストール
 
 ```bash
-git clone <repository-url>
+git clone https://github.com/murata1215/signage-server.git
 cd signage-server
 npm install
 ```
@@ -78,7 +78,7 @@ npm start
 | 拠点管理 | `/admin/offices.html` | 営業所の CRUD（admin のみ） |
 | 端末管理 | `/admin/clients.html` | サイネージ端末の CRUD |
 | コンテンツ管理 | `/admin/contents.html` | Web URL / PDF の登録・管理 |
-| スケジュール | `/admin/schedule.html` | プレイリストの編集・保存 |
+| スケジュール | `/admin/schedule.html` | プレイリストの編集・保存（ドラッグ＆ドロップ対応） |
 
 ## API エンドポイント
 

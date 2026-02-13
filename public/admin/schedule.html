@@ -119,6 +119,8 @@
     let allContents = [];
     /** 端末一覧 */
     let clients = [];
+    /** ドラッグ中のアイテムのインデックス（null = ドラッグしていない） */
+    let dragIndex = null;
 
     (async () => {
       await checkAuth();
@@ -228,7 +230,12 @@
       }
 
       container.innerHTML = scheduleContents.map((item, index) => `
-        <div class="schedule-item">
+        <div class="schedule-item" draggable="true" data-index="${index}"
+             ondragstart="onDragStart(event, ${index})"
+             ondragover="onDragOver(event, ${index})"
+             ondragleave="onDragLeave(event)"
+             ondrop="onDrop(event, ${index})"
+             ondragend="onDragEnd()">
           <span class="order-num">${index + 1}</span>
           <span class="content-name">${escapeHtml(item.name)}</span>
           <span class="content-type"><span class="badge badge-${item.type}">${item.type.toUpperCase()}</span></span>
@@ -269,6 +276,74 @@
     function removeContent(index) {
       scheduleContents.splice(index, 1);
       renderScheduleContents();
+    }
+
+    // ============================================================
+    // ドラッグ＆ドロップによる並べ替え
+    // HTML5 Drag and Drop API を使用。
+    // dragIndex にドラッグ開始時のインデックスを保持し、
+    // ドロップ先のインデックスとの間で配列を並べ替える。
+    // ============================================================
+
+    /**
+     * ドラッグ開始時のハンドラ
+     * @param {DragEvent} e - ドラッグイベント
+     * @param {number} index - ドラッグ対象のインデックス
+     */
+    function onDragStart(e, index) {
+      dragIndex = index;
+      e.currentTarget.classList.add('dragging');
+      e.dataTransfer.effectAllowed = 'move';
+    }
+
+    /**
+     * ドラッグ中にアイテム上を通過したときのハンドラ
+     * preventDefault() でドロップを許可し、ハイライトを表示する。
+     * @param {DragEvent} e - ドラッグイベント
+     * @param {number} index - 通過中のアイテムのインデックス
+     */
+    function onDragOver(e, index) {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'move';
+      // 自分自身の上ではハイライトしない
+      if (dragIndex === index) return;
+      // 他のアイテムの drag-over を除去してから、現在のアイテムに付与
+      document.querySelectorAll('.schedule-item.drag-over').forEach(el => el.classList.remove('drag-over'));
+      e.currentTarget.classList.add('drag-over');
+    }
+
+    /**
+     * ドラッグがアイテムから離れたときのハンドラ
+     * @param {DragEvent} e - ドラッグイベント
+     */
+    function onDragLeave(e) {
+      e.currentTarget.classList.remove('drag-over');
+    }
+
+    /**
+     * ドロップ時のハンドラ
+     * ドラッグ元のアイテムをドロップ先の位置に移動する。
+     * @param {DragEvent} e - ドロップイベント
+     * @param {number} dropIndex - ドロップ先のインデックス
+     */
+    function onDrop(e, dropIndex) {
+      e.preventDefault();
+      if (dragIndex === null || dragIndex === dropIndex) return;
+      // 配列からドラッグ元を取り出し、ドロップ先に挿入
+      const [moved] = scheduleContents.splice(dragIndex, 1);
+      scheduleContents.splice(dropIndex, 0, moved);
+      dragIndex = null;
+      renderScheduleContents();
+    }
+
+    /**
+     * ドラッグ終了時のハンドラ（ドロップされなかった場合も呼ばれる）
+     * すべてのドラッグ関連クラスをクリーンアップする。
+     */
+    function onDragEnd() {
+      dragIndex = null;
+      document.querySelectorAll('.schedule-item.dragging').forEach(el => el.classList.remove('dragging'));
+      document.querySelectorAll('.schedule-item.drag-over').forEach(el => el.classList.remove('drag-over'));
     }
 
     /** コンテンツ追加モーダルを表示 */
