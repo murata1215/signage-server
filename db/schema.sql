@@ -54,6 +54,7 @@ CREATE TABLE IF NOT EXISTS clients (
   office_id     INTEGER NOT NULL,                         -- 所属拠点
   is_active     INTEGER DEFAULT 1,                        -- 有効/無効フラグ（1=有効, 0=無効）
   last_seen_at  DATETIME,                                 -- 最終通信日時（ハートビートで更新）
+  screenshot_path TEXT,                                   -- 最新スクリーンショットのファイルパス
   created_at    DATETIME DEFAULT CURRENT_TIMESTAMP,       -- 作成日時
   FOREIGN KEY (office_id) REFERENCES offices(id) ON DELETE CASCADE
 );
@@ -90,6 +91,7 @@ CREATE TABLE IF NOT EXISTS schedules (
   client_id       INTEGER,                                -- scope='client' の場合の対象端末
   play_start_time TEXT    NOT NULL,                       -- 再生開始時刻（例: "07:00"）
   play_end_time   TEXT    NOT NULL,                       -- 再生終了時刻（例: "20:00"）
+  default_duration INTEGER DEFAULT 30,                    -- デフォルト表示秒数（再生時に各コンテンツに適用）
   is_active       INTEGER DEFAULT 1,                      -- 有効/無効フラグ
   version         INTEGER DEFAULT 1,                      -- 変更検知用バージョン番号
   updated_at      DATETIME DEFAULT CURRENT_TIMESTAMP,     -- 更新日時
@@ -112,6 +114,24 @@ CREATE TABLE IF NOT EXISTS schedule_contents (
 );
 
 -- ============================================================
+-- schedule_content_time_rules テーブル: 時間帯別表示秒数ルール
+-- ============================================================
+-- スケジュール内の各コンテンツに対して、特定の時間帯だけ表示秒数を
+-- 変更するルールを設定できる。例えば:
+--   - バス停情報を 17:30〜18:30 は 3600秒（1時間）表示しっぱなし
+--   - ランチ情報を 11:30〜12:00 は 1800秒（30分）維持
+-- ルールに該当しない時間帯は schedule_contents.duration_seconds を使用する。
+-- 親の schedule_contents が削除されると CASCADE で自動削除される。
+CREATE TABLE IF NOT EXISTS schedule_content_time_rules (
+  id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+  schedule_content_id INTEGER NOT NULL,                   -- 対象の schedule_contents.id
+  time_start          TEXT NOT NULL,                      -- 適用開始時刻（例: "17:30"）
+  time_end            TEXT NOT NULL,                      -- 適用終了時刻（例: "18:30"）
+  duration_seconds    INTEGER NOT NULL,                   -- この時間帯での表示秒数
+  FOREIGN KEY (schedule_content_id) REFERENCES schedule_contents(id) ON DELETE CASCADE
+);
+
+-- ============================================================
 -- インデックス定義
 -- ============================================================
 -- 頻繁に検索されるカラムにインデックスを作成してパフォーマンスを向上させる
@@ -127,6 +147,9 @@ CREATE INDEX IF NOT EXISTS idx_schedules_scope_client ON schedules(scope, client
 
 -- schedule_contents テーブル: schedule_id での検索（スケジュール詳細取得時）
 CREATE INDEX IF NOT EXISTS idx_schedule_contents_schedule ON schedule_contents(schedule_id);
+
+-- schedule_content_time_rules テーブル: schedule_content_id での検索（ルール取得時）
+CREATE INDEX IF NOT EXISTS idx_time_rules_sc_id ON schedule_content_time_rules(schedule_content_id);
 
 -- users テーブル: username での検索（ログイン時）
 CREATE INDEX IF NOT EXISTS idx_users_username ON users(username);

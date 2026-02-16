@@ -41,28 +41,41 @@ function formatScheduleResponse(db, schedule) {
     ORDER BY sc.display_order
   `).all(schedule.id);
 
+  // 各コンテンツに時間帯別表示秒数ルールを付与する
+  // ルールがないコンテンツには空配列を設定
+  const timeRulesStmt = db.prepare(
+    'SELECT time_start, time_end, duration_seconds FROM schedule_content_time_rules WHERE schedule_content_id = ? ORDER BY time_start'
+  );
+  const contentsWithRules = contents.map(c => ({
+    ...c,
+    time_rules: timeRulesStmt.all(c.id)
+  }));
+
   return {
     id: schedule.id,
     scope: schedule.scope,
     client_id: schedule.client_id,
     play_start_time: schedule.play_start_time,
     play_end_time: schedule.play_end_time,
+    default_duration: schedule.default_duration || 30,
     is_active: schedule.is_active,
     version: schedule.version,
     updated_at: schedule.updated_at,
-    contents
+    contents: contentsWithRules
   };
 }
 
 /**
  * スケジュールのコンテンツを更新する共通関数（トランザクション内で実行）
+ * 各コンテンツの time_rules（時間帯別表示秒数ルール）も同時に保存する。
  *
  * @param {Object} db - better-sqlite3 データベースインスタンス
  * @param {number} scheduleId - スケジュール ID
- * @param {Array} contents - コンテンツ配列 [{ content_id, display_order, duration_seconds }]
+ * @param {Array} contents - コンテンツ配列
+ *   [{ content_id, display_order, duration_seconds, time_rules?: [{ time_start, time_end, duration_seconds }] }]
  */
 function updateScheduleContents(db, scheduleId, contents) {
-  // 既存のコンテンツ関連を全削除
+  // 既存のコンテンツ関連を全削除（CASCADE で time_rules も自動削除される）
   db.prepare('DELETE FROM schedule_contents WHERE schedule_id = ?').run(scheduleId);
 
   // 新しいコンテンツ関連を挿入
@@ -70,8 +83,22 @@ function updateScheduleContents(db, scheduleId, contents) {
     'INSERT INTO schedule_contents (schedule_id, content_id, display_order, duration_seconds) VALUES (?, ?, ?, ?)'
   );
 
+  // 時間帯別ルールを挿入する prepared statement
+  const insertRuleStmt = db.prepare(
+    'INSERT INTO schedule_content_time_rules (schedule_content_id, time_start, time_end, duration_seconds) VALUES (?, ?, ?, ?)'
+  );
+
   for (const item of contents) {
-    insertStmt.run(scheduleId, item.content_id, item.display_order, item.duration_seconds);
+    // schedule_contents にコンテンツを挿入
+    const result = insertStmt.run(scheduleId, item.content_id, item.display_order, item.duration_seconds);
+    const scId = result.lastInsertRowid;
+
+    // 時間帯別ルールが指定されている場合は挿入
+    if (item.time_rules && Array.isArray(item.time_rules)) {
+      for (const rule of item.time_rules) {
+        insertRuleStmt.run(scId, rule.time_start, rule.time_end, rule.duration_seconds);
+      }
+    }
   }
 }
 
@@ -113,6 +140,7 @@ router.get('/global', requireRole('admin', 'hq'), (req, res) => {
  *   {
  *     play_start_time: "07:00",
  *     play_end_time: "20:00",
+ *     default_duration: 30,
  *     is_active: true,
  *     contents: [{ content_id, display_order, duration_seconds }]
  *   }
@@ -122,7 +150,7 @@ router.get('/global', requireRole('admin', 'hq'), (req, res) => {
  */
 router.put('/global', requireRole('admin', 'hq'), (req, res) => {
   try {
-    const { play_start_time, play_end_time, is_active, contents } = req.body;
+    const { play_start_time, play_end_time, default_duration, is_active, contents } = req.body;
 
     const db = req.app.locals.db;
 
@@ -137,13 +165,15 @@ router.put('/global', requireRole('admin', 'hq'), (req, res) => {
       // スケジュール本体を更新（version をインクリメント）
       const newStartTime = play_start_time || schedule.play_start_time;
       const newEndTime = play_end_time || schedule.play_end_time;
+      // デフォルト表示秒数（未指定時は既存値を維持）
+      const newDefaultDuration = default_duration !== undefined ? parseInt(default_duration) : (schedule.default_duration || 30);
       const newActive = is_active !== undefined ? (is_active ? 1 : 0) : schedule.is_active;
       const newVersion = schedule.version + 1;
 
       db.prepare(`
-        UPDATE schedules SET play_start_time = ?, play_end_time = ?, is_active = ?,
+        UPDATE schedules SET play_start_time = ?, play_end_time = ?, default_duration = ?, is_active = ?,
         version = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?
-      `).run(newStartTime, newEndTime, newActive, newVersion, schedule.id);
+      `).run(newStartTime, newEndTime, newDefaultDuration, newActive, newVersion, schedule.id);
 
       // コンテンツが指定されている場合は更新
       if (contents && Array.isArray(contents)) {
@@ -218,6 +248,7 @@ router.get('/client/:clientId', (req, res) => {
  *   {
  *     play_start_time: "07:00",
  *     play_end_time: "20:00",
+ *     default_duration: 30,
  *     is_active: true,
  *     contents: [{ content_id, display_order, duration_seconds }]
  *   }
@@ -225,7 +256,7 @@ router.get('/client/:clientId', (req, res) => {
 router.put('/client/:clientId', (req, res) => {
   try {
     const { clientId } = req.params;
-    const { play_start_time, play_end_time, is_active, contents } = req.body;
+    const { play_start_time, play_end_time, default_duration, is_active, contents } = req.body;
     const user = req.session.user;
     const db = req.app.locals.db;
 
@@ -251,23 +282,25 @@ router.put('/client/:clientId', (req, res) => {
         // 既存スケジュールを更新（version をインクリメント）
         const newStartTime = play_start_time || schedule.play_start_time;
         const newEndTime = play_end_time || schedule.play_end_time;
+        const newDefaultDuration = default_duration !== undefined ? parseInt(default_duration) : (schedule.default_duration || 30);
         const newActive = is_active !== undefined ? (is_active ? 1 : 0) : schedule.is_active;
         const newVersion = schedule.version + 1;
 
         db.prepare(`
-          UPDATE schedules SET play_start_time = ?, play_end_time = ?, is_active = ?,
+          UPDATE schedules SET play_start_time = ?, play_end_time = ?, default_duration = ?, is_active = ?,
           version = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?
-        `).run(newStartTime, newEndTime, newActive, newVersion, schedule.id);
+        `).run(newStartTime, newEndTime, newDefaultDuration, newActive, newVersion, schedule.id);
       } else {
         // 新規スケジュールを作成
         const startTime = play_start_time || '07:00';
         const endTime = play_end_time || '20:00';
+        const defDuration = default_duration !== undefined ? parseInt(default_duration) : 30;
         const active = is_active !== undefined ? (is_active ? 1 : 0) : 1;
 
         const result = db.prepare(
-          `INSERT INTO schedules (scope, client_id, play_start_time, play_end_time, is_active, version)
-           VALUES ('client', ?, ?, ?, ?, 1)`
-        ).run(clientId, startTime, endTime, active);
+          `INSERT INTO schedules (scope, client_id, play_start_time, play_end_time, default_duration, is_active, version)
+           VALUES ('client', ?, ?, ?, ?, ?, 1)`
+        ).run(clientId, startTime, endTime, defDuration, active);
 
         schedule = { id: result.lastInsertRowid };
       }

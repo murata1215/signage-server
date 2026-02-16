@@ -112,6 +112,28 @@ app.use('/api/schedules', schedulesRoutes);
 const playerRoutes = require('./routes/player');
 app.use('/api/player', playerRoutes);
 
+/**
+ * スクリーンショット配信 API（管理画面用）
+ * GET /api/screenshots/:clientId
+ * セッション認証で保護。ダッシュボードのサムネイル表示に使用する。
+ */
+const { requireAuth } = require('./middleware/auth');
+app.get('/api/screenshots/:clientId', requireAuth, (req, res) => {
+  const { clientId } = req.params;
+  // パストラバーサル対策: clientId が数値であることを検証
+  if (!/^\d+$/.test(clientId)) {
+    return res.status(400).json({ error: '無効な端末IDです' });
+  }
+  const filePath = path.join(config.uploadDir, 'screenshots', `${clientId}.jpg`);
+  if (!fs.existsSync(filePath)) {
+    return res.status(404).json({ error: 'スクリーンショットがありません' });
+  }
+  // キャッシュを短くして最新画像を取得しやすくする
+  res.setHeader('Cache-Control', 'max-age=30');
+  res.setHeader('Content-Type', 'image/jpeg');
+  res.sendFile(filePath);
+});
+
 // ============================================================
 // 管理画面のルートリダイレクト
 // ============================================================

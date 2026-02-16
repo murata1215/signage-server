@@ -160,7 +160,7 @@ router.post('/', upload.single('file'), (req, res) => {
  * コンテンツ情報を更新する。PDF ファイルの差し替えは不可（削除して再登録する）。
  *
  * リクエストボディ:
- *   { name?, pdf_page_duration?, use_proxy?, proxy_url? }
+ *   { name?, url?, pdf_page_duration?, use_proxy?, proxy_url? }
  *
  * レスポンス (200):
  *   { "content": { ... } }
@@ -168,7 +168,7 @@ router.post('/', upload.single('file'), (req, res) => {
 router.put('/:id', (req, res) => {
   try {
     const { id } = req.params;
-    const { name, pdf_page_duration, use_proxy, proxy_url } = req.body;
+    const { name, url, pdf_page_duration, use_proxy, proxy_url } = req.body;
 
     const db = req.app.locals.db;
 
@@ -180,14 +180,16 @@ router.put('/:id', (req, res) => {
 
     // 更新する値を組み立て
     const newName = name || existing.name;
+    // Web コンテンツの場合のみ URL を更新可能（指定があれば更新、なければ既存値維持）
+    const newUrl = url !== undefined ? (url || null) : existing.url;
     const newPageDuration = pdf_page_duration !== undefined ? parseInt(pdf_page_duration) : existing.pdf_page_duration;
     const newUseProxy = use_proxy !== undefined ? (use_proxy ? 1 : 0) : existing.use_proxy;
     const newProxyUrl = proxy_url !== undefined ? (proxy_url || null) : existing.proxy_url;
 
     db.prepare(
-      `UPDATE contents SET name = ?, pdf_page_duration = ?, use_proxy = ?, proxy_url = ?, updated_at = CURRENT_TIMESTAMP
+      `UPDATE contents SET name = ?, url = ?, pdf_page_duration = ?, use_proxy = ?, proxy_url = ?, updated_at = CURRENT_TIMESTAMP
        WHERE id = ?`
-    ).run(newName, newPageDuration, newUseProxy, newProxyUrl, id);
+    ).run(newName, newUrl, newPageDuration, newUseProxy, newProxyUrl, id);
 
     // 更新後のコンテンツを返す
     const content = db.prepare('SELECT * FROM contents WHERE id = ?').get(id);

@@ -8,15 +8,51 @@
  *   GET  /api/player/schedule         - マージ済みスケジュール取得
  *   GET  /api/player/content/:id/file - PDF ダウンロード
  *   POST /api/player/heartbeat        - ハートビート（last_seen_at 更新）
+ *   POST /api/player/screenshot       - スクリーンショットアップロード
  *   GET  /api/player/proxy            - コンテンツプロキシ
  */
 
 const express = require('express');
 const path = require('path');
 const fs = require('fs');
+const multer = require('multer');
 const config = require('../config');
 
 const router = express.Router();
+
+// スクリーンショット保存先ディレクトリ
+const screenshotDir = path.join(config.uploadDir, 'screenshots');
+
+// スクリーンショット用 multer ストレージ設定
+// ファイル名は {client_id}.jpg で常に上書き（最新1枚のみ保持）
+const screenshotStorage = multer.diskStorage({
+  destination: (req, file, cb) => {
+    // ディレクトリが存在しない場合は自動作成
+    if (!fs.existsSync(screenshotDir)) {
+      fs.mkdirSync(screenshotDir, { recursive: true });
+    }
+    cb(null, screenshotDir);
+  },
+  filename: (req, file, cb) => {
+    // client_id をファイル名に使用（認証済みの req.client から取得）
+    cb(null, `${req.client.id}.jpg`);
+  }
+});
+
+// スクリーンショット用 multer インスタンス
+// JPEG/PNG のみ許可、最大 2MB
+const screenshotUpload = multer({
+  storage: screenshotStorage,
+  fileFilter: (req, file, cb) => {
+    const allowedTypes = ['image/jpeg', 'image/png', 'image/webp'];
+    if (allowedTypes.includes(file.mimetype)) {
+      cb(null, true);
+    } else {
+      cb(new Error('JPEG / PNG / WebP 画像のみアップロード可能です'), false);
+    }
+  },
+  limits: { fileSize: 2 * 1024 * 1024 } // 2MB
+});
 
 /**
  * client_key でクライアント端末を認証するミドルウェア
@@ -61,10 +97,11 @@ router.use(authenticateClient);
  * レスポンス (200):
  *   {
  *     version: 5,
+ *     server_time: "09:11",
  *     play_start_time: "07:00",
  *     play_end_time: "20:00",
  *     playlist: [
- *       { id, scope, content_id, name, type, file_url?, url?, pdf_page_duration?, duration_seconds, display_order, use_proxy, proxy_url }
+ *       { id, scope, content_id, name, type, file_url?, url?, pdf_page_duration?, duration_seconds, time_rules?, display_order, use_proxy, proxy_url }
  *     ]
  *   }
  */
@@ -97,8 +134,21 @@ router.get('/schedule', (req, res) => {
     // プレイリストを構築
     const playlist = [];
 
+    // サーバーの現在時刻を "HH:MM" 形式で取得
+    // クライアント端末の時計がずれている場合の補正基準として使用する
+    const now = new Date();
+    const serverTime = String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
+
+    // 時間帯別ルールを取得する prepared statement
+    const timeRulesStmt = db.prepare(
+      'SELECT time_start, time_end, duration_seconds FROM schedule_content_time_rules WHERE schedule_content_id = ? ORDER BY time_start'
+    );
+
     // 全社共通コンテンツを追加
     if (globalSchedule) {
+      // デフォルト秒数: スケジュールに設定されていればそれを使用、なければ30秒
+      const globalDefaultDuration = globalSchedule.default_duration || 30;
+
       const globalContents = db.prepare(`
         SELECT sc.id, sc.content_id, sc.display_order, sc.duration_seconds,
                c.name, c.type, c.url, c.file_path, c.pdf_page_duration, c.use_proxy, c.proxy_url
@@ -109,17 +159,28 @@ router.get('/schedule', (req, res) => {
       `).all(globalSchedule.id);
 
       for (const item of globalContents) {
+        // このコンテンツの時間帯別ルールを取得
+        const timeRules = timeRulesStmt.all(item.id);
+
         const entry = {
           id: item.id,
           scope: 'global',
           content_id: item.content_id,
           name: item.name,
           type: item.type,
-          duration_seconds: item.duration_seconds,
+          // 個別秒数が 0 より大きければそれを採用、0 ならデフォルト秒数にフォールバック
+          duration_seconds: item.duration_seconds > 0 ? item.duration_seconds : globalDefaultDuration,
           display_order: item.display_order,
           use_proxy: item.use_proxy === 1,
           proxy_url: item.proxy_url
         };
+
+        // 時間帯別ルールがあればクライアント側での判定用に付与する
+        // クライアントは再生時に server_time を基準に現在時刻を算出し、
+        // time_rules に該当すればその秒数を duration_seconds の代わりに使用する
+        if (timeRules.length > 0) {
+          entry.time_rules = timeRules;
+        }
 
         // PDF の場合は file_url を生成、Web の場合は url をそのまま設定
         if (item.type === 'pdf') {
@@ -135,6 +196,9 @@ router.get('/schedule', (req, res) => {
 
     // 端末個別コンテンツを追加
     if (clientSchedule) {
+      // デフォルト秒数: 端末スケジュールに設定されていればそれを使用、なければ30秒
+      const clientDefaultDuration = clientSchedule.default_duration || 30;
+
       const clientContents = db.prepare(`
         SELECT sc.id, sc.content_id, sc.display_order, sc.duration_seconds,
                c.name, c.type, c.url, c.file_path, c.pdf_page_duration, c.use_proxy, c.proxy_url
@@ -145,17 +209,26 @@ router.get('/schedule', (req, res) => {
       `).all(clientSchedule.id);
 
       for (const item of clientContents) {
+        // このコンテンツの時間帯別ルールを取得
+        const timeRules = timeRulesStmt.all(item.id);
+
         const entry = {
           id: item.id,
           scope: 'client',
           content_id: item.content_id,
           name: item.name,
           type: item.type,
-          duration_seconds: item.duration_seconds,
+          // 個別秒数が 0 より大きければそれを採用、0 ならデフォルト秒数にフォールバック
+          duration_seconds: item.duration_seconds > 0 ? item.duration_seconds : clientDefaultDuration,
           display_order: item.display_order,
           use_proxy: item.use_proxy === 1,
           proxy_url: item.proxy_url
         };
+
+        // 時間帯別ルールがあればクライアント側での判定用に付与する
+        if (timeRules.length > 0) {
+          entry.time_rules = timeRules;
+        }
 
         if (item.type === 'pdf') {
           entry.file_url = `/api/player/content/${item.content_id}/file?key=${clientKey}`;
@@ -170,6 +243,9 @@ router.get('/schedule', (req, res) => {
 
     res.json({
       version,
+      // サーバーのローカル時刻をクライアントに通知する
+      // クライアントは自身の時計との差分を計算し、time_rules の判定に使用する
+      server_time: serverTime,
       play_start_time: playStartTime,
       play_end_time: playEndTime,
       playlist
@@ -235,6 +311,37 @@ router.post('/heartbeat', (req, res) => {
     res.json({ status: 'ok' });
   } catch (err) {
     console.error('ハートビートエラー:', err);
+    res.status(500).json({ error: 'サーバーエラー' });
+  }
+});
+
+/**
+ * POST /api/player/screenshot?key={client_key}
+ * クライアント端末の画面スクリーンショットを受信して保存する。
+ * 5分ごとにクライアントから送信され、ダッシュボードのサムネイル表示に使用する。
+ *
+ * リクエスト: multipart/form-data（フィールド名: "screenshot"）
+ *   - JPEG / PNG / WebP 画像（最大 2MB）
+ *
+ * レスポンス (200):
+ *   { "status": "ok", "path": "screenshots/1.jpg" }
+ */
+router.post('/screenshot', screenshotUpload.single('screenshot'), (req, res) => {
+  try {
+    const db = req.app.locals.db;
+    const client = req.client;
+
+    if (!req.file) {
+      return res.status(400).json({ error: 'スクリーンショット画像が必要です' });
+    }
+
+    // clients テーブルの screenshot_path を更新
+    const relativePath = `screenshots/${client.id}.jpg`;
+    db.prepare('UPDATE clients SET screenshot_path = ? WHERE id = ?').run(relativePath, client.id);
+
+    res.json({ status: 'ok', path: relativePath });
+  } catch (err) {
+    console.error('スクリーンショット保存エラー:', err);
     res.status(500).json({ error: 'サーバーエラー' });
   }
 });

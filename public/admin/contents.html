@@ -32,24 +32,40 @@
       <button class="btn btn-primary" onclick="showCreateModal()">+ 新規コンテンツ</button>
     </div>
 
-    <div class="card">
-      <div class="table-wrapper">
-        <table>
-          <thead>
-            <tr>
-              <th>ID</th>
-              <th>コンテンツ名</th>
-              <th>種別</th>
-              <th>URL / ファイル</th>
-              <th>ページ秒数</th>
-              <th>プロキシ</th>
-              <th>操作</th>
-            </tr>
-          </thead>
-          <tbody id="contents-table">
-            <tr><td colspan="7" class="loading">読み込み中...</td></tr>
-          </tbody>
-        </table>
+    <!-- コンテンツ一覧（カード型グリッド表示） -->
+    <div id="contents-grid" class="content-grid">
+      <p class="loading" style="grid-column: 1 / -1;">読み込み中...</p>
+    </div>
+  </div>
+
+  <!-- コンテンツ詳細モーダル（カードクリック時に表示） -->
+  <div class="modal-overlay" id="content-detail-modal">
+    <div class="modal">
+      <h3 class="modal-title" id="cd-name">コンテンツ詳細</h3>
+      <div class="detail-info">
+        <div class="detail-row">
+          <span class="detail-label">種別</span>
+          <span class="detail-value" id="cd-type"></span>
+        </div>
+        <div class="detail-row">
+          <span class="detail-label">URL / ファイル</span>
+          <span class="detail-value" id="cd-url" style="word-break: break-all; font-size: 12px;"></span>
+        </div>
+        <div class="detail-row" id="cd-duration-row">
+          <span class="detail-label">ページ秒数</span>
+          <span class="detail-value" id="cd-duration"></span>
+        </div>
+        <div class="detail-row" id="cd-proxy-row">
+          <span class="detail-label">プロキシ</span>
+          <span class="detail-value" id="cd-proxy"></span>
+        </div>
+      </div>
+      <div class="form-actions" style="justify-content: space-between;">
+        <button class="btn btn-danger btn-sm" id="cd-delete-btn">削除</button>
+        <div style="display: flex; gap: 8px;">
+          <button class="btn btn-secondary" id="cd-edit-btn">編集</button>
+          <button class="btn btn-secondary" onclick="closeModal('content-detail-modal')">閉じる</button>
+        </div>
       </div>
     </div>
   </div>
@@ -66,21 +82,21 @@
         <div class="form-group">
           <label>種別</label>
           <div style="display: flex; gap: 16px; margin-top: 4px;">
-            <label><input type="radio" name="create-type" value="pdf" checked onchange="onTypeChange()"> PDF</label>
-            <label><input type="radio" name="create-type" value="web" onchange="onTypeChange()"> Web URL</label>
+            <label><input type="radio" name="create-type" value="pdf" onchange="onTypeChange()"> PDF</label>
+            <label><input type="radio" name="create-type" value="web" checked onchange="onTypeChange()"> Web URL</label>
           </div>
         </div>
-        <!-- PDF 用フィールド -->
-        <div class="form-group" id="create-file-group">
+        <!-- PDF 用フィールド（Web がデフォルトのため初期非表示） -->
+        <div class="form-group hidden" id="create-file-group">
           <label for="create-file">PDF ファイル</label>
           <input type="file" id="create-file" accept=".pdf">
         </div>
-        <!-- Web URL 用フィールド -->
-        <div class="form-group hidden" id="create-url-group">
+        <!-- Web URL 用フィールド（デフォルト表示） -->
+        <div class="form-group" id="create-url-group">
           <label for="create-url">URL</label>
           <input type="url" id="create-url" placeholder="https://example.com">
         </div>
-        <div class="form-group" id="create-duration-group">
+        <div class="form-group hidden" id="create-duration-group">
           <label for="create-duration">PDF ページ表示秒数</label>
           <input type="number" id="create-duration" value="10" min="1" max="300">
         </div>
@@ -107,11 +123,18 @@
       <h3 class="modal-title">コンテンツ編集</h3>
       <form id="edit-form">
         <input type="hidden" id="edit-id">
+        <input type="hidden" id="edit-type">
         <div class="form-group">
           <label for="edit-name">コンテンツ名</label>
           <input type="text" id="edit-name" required>
         </div>
-        <div class="form-group">
+        <!-- Web コンテンツ用: URL 編集フィールド -->
+        <div class="form-group" id="edit-url-group">
+          <label for="edit-url">URL</label>
+          <input type="url" id="edit-url">
+        </div>
+        <!-- PDF コンテンツ用: ページ秒数フィールド -->
+        <div class="form-group" id="edit-duration-group">
           <label for="edit-duration">PDF ページ表示秒数</label>
           <input type="number" id="edit-duration" min="1" max="300">
         </div>
@@ -141,42 +164,88 @@
       await loadContents();
     })();
 
-    /** コンテンツ一覧を取得して表示 */
+    /** 取得済みコンテンツ一覧（詳細モーダル用に保持） */
+    let allContentsData = [];
+
+    /**
+     * コンテンツ一覧を取得してカード型グリッドで表示する。
+     * カードにはコンテンツ名のみ表示し、クリックで詳細モーダルを開く。
+     */
     async function loadContents() {
       try {
         const data = await api.get('/api/contents');
-        const tbody = document.getElementById('contents-table');
+        allContentsData = data.contents;
+        const grid = document.getElementById('contents-grid');
 
         if (data.contents.length === 0) {
-          tbody.innerHTML = '<tr><td colspan="7" class="text-center">コンテンツが登録されていません</td></tr>';
+          grid.innerHTML = '<p class="text-center" style="grid-column: 1 / -1; color: #6b7280; padding: 20px;">コンテンツが登録されていません</p>';
           return;
         }
 
-        tbody.innerHTML = data.contents.map(c => {
-          const typeBadge = `<span class="badge badge-${c.type}">${c.type.toUpperCase()}</span>`;
-          const urlOrFile = c.type === 'web'
-            ? `<a href="${escapeHtml(c.url)}" target="_blank" style="font-size:12px;">${escapeHtml(c.url)}</a>`
-            : (c.file_path ? `<span style="font-size:12px;">${escapeHtml(c.file_path)}</span>` : '—');
-          const proxy = c.use_proxy ? 'あり' : '—';
-
-          return `
-            <tr>
-              <td>${c.id}</td>
-              <td>${escapeHtml(c.name)}</td>
-              <td>${typeBadge}</td>
-              <td>${urlOrFile}</td>
-              <td>${c.pdf_page_duration || '—'}</td>
-              <td>${proxy}</td>
-              <td>
-                <button class="btn btn-secondary btn-sm" onclick='showEditContentModal(${JSON.stringify(c)})'>編集</button>
-                <button class="btn btn-danger btn-sm" onclick="deleteContent(${c.id}, '${escapeHtml(c.name)}')">削除</button>
-              </td>
-            </tr>
-          `;
-        }).join('');
+        // 各コンテンツをカードとして描画（名前のみ表示）
+        grid.innerHTML = data.contents.map((c, i) => `
+          <div class="content-card" onclick="showContentDetailModal(${i})">
+            <span class="card-name">${escapeHtml(c.name)}</span>
+          </div>
+        `).join('');
       } catch (err) {
         showAlert(err.message, 'error');
       }
+    }
+
+    /**
+     * コンテンツ詳細モーダルを表示する。
+     * 種別・URL・秒数・プロキシの確認と、編集・削除操作が可能。
+     * @param {number} index - allContentsData 配列のインデックス
+     */
+    function showContentDetailModal(index) {
+      const c = allContentsData[index];
+      if (!c) return;
+
+      // コンテンツ名
+      document.getElementById('cd-name').textContent = c.name;
+
+      // 種別バッジ
+      document.getElementById('cd-type').innerHTML =
+        `<span class="badge badge-${c.type}">${c.type.toUpperCase()}</span>`;
+
+      // URL / ファイルパス
+      const urlOrFile = c.type === 'web'
+        ? `<a href="${escapeHtml(c.url)}" target="_blank">${escapeHtml(c.url)}</a>`
+        : (c.file_path ? escapeHtml(c.file_path) : '—');
+      document.getElementById('cd-url').innerHTML = urlOrFile;
+
+      // ページ秒数（PDF時のみ表示）
+      const durationRow = document.getElementById('cd-duration-row');
+      if (c.type === 'pdf' && c.pdf_page_duration) {
+        document.getElementById('cd-duration').textContent = c.pdf_page_duration + '秒';
+        durationRow.style.display = '';
+      } else {
+        durationRow.style.display = 'none';
+      }
+
+      // プロキシ
+      const proxyRow = document.getElementById('cd-proxy-row');
+      if (c.use_proxy) {
+        document.getElementById('cd-proxy').textContent = c.proxy_url || 'あり';
+        proxyRow.style.display = '';
+      } else {
+        proxyRow.style.display = 'none';
+      }
+
+      // 編集ボタン: 詳細モーダルを閉じて編集モーダルを開く
+      document.getElementById('cd-edit-btn').onclick = () => {
+        closeModal('content-detail-modal');
+        showEditContentModal(c);
+      };
+
+      // 削除ボタン
+      document.getElementById('cd-delete-btn').onclick = () => {
+        closeModal('content-detail-modal');
+        deleteContent(c.id, c.name);
+      };
+
+      document.getElementById('content-detail-modal').classList.add('active');
     }
 
     /** 種別ラジオボタン変更時: PDF/Web 用フィールドの表示切替 */
@@ -195,7 +264,7 @@
 
     function showCreateModal() {
       document.getElementById('create-name').value = '';
-      document.querySelector('input[name="create-type"][value="pdf"]').checked = true;
+      document.querySelector('input[name="create-type"][value="web"]').checked = true;
       document.getElementById('create-file').value = '';
       document.getElementById('create-url').value = '';
       document.getElementById('create-duration').value = '10';
@@ -206,9 +275,23 @@
       document.getElementById('create-modal').classList.add('active');
     }
 
+    /**
+     * 編集モーダルを表示する。
+     * 種別に応じて URL フィールド（Web）または秒数フィールド（PDF）を切り替える。
+     * @param {Object} content - コンテンツオブジェクト
+     */
     function showEditContentModal(content) {
       document.getElementById('edit-id').value = content.id;
+      document.getElementById('edit-type').value = content.type;
       document.getElementById('edit-name').value = content.name;
+
+      // 種別に応じてフィールドの表示を切り替え
+      const isWeb = content.type === 'web';
+      document.getElementById('edit-url-group').classList.toggle('hidden', !isWeb);
+      document.getElementById('edit-duration-group').classList.toggle('hidden', isWeb);
+
+      // 各フィールドに値をセット
+      document.getElementById('edit-url').value = content.url || '';
       document.getElementById('edit-duration').value = content.pdf_page_duration || '';
       document.getElementById('edit-proxy').checked = !!content.use_proxy;
       document.getElementById('edit-proxy-url').value = content.proxy_url || '';
@@ -262,6 +345,7 @@
       try {
         await api.put(`/api/contents/${editId}`, {
           name: document.getElementById('edit-name').value,
+          url: document.getElementById('edit-url').value || null,
           pdf_page_duration: document.getElementById('edit-duration').value || null,
           use_proxy: document.getElementById('edit-proxy').checked,
           proxy_url: document.getElementById('edit-proxy-url').value || null

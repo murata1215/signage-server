@@ -44,6 +44,39 @@ function initDatabase() {
     db.exec(schemaSql);
     console.log('スキーマ適用完了');
 
+    // 既存 DB のマイグレーション: schedules テーブルに default_duration カラムを追加
+    // カラムが存在しない場合のみ追加する（2回目以降の実行でもエラーにならない）
+    try {
+      db.prepare("SELECT default_duration FROM schedules LIMIT 1").get();
+    } catch (e) {
+      db.exec("ALTER TABLE schedules ADD COLUMN default_duration INTEGER DEFAULT 30");
+      console.log('マイグレーション: schedules.default_duration カラム追加');
+    }
+
+    // 既存 DB のマイグレーション: schedule_content_time_rules テーブルを作成
+    // 時間帯別表示秒数ルール機能で使用する。CREATE IF NOT EXISTS なので安全。
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS schedule_content_time_rules (
+        id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+        schedule_content_id INTEGER NOT NULL,
+        time_start          TEXT NOT NULL,
+        time_end            TEXT NOT NULL,
+        duration_seconds    INTEGER NOT NULL,
+        FOREIGN KEY (schedule_content_id) REFERENCES schedule_contents(id) ON DELETE CASCADE
+      )
+    `);
+    db.exec('CREATE INDEX IF NOT EXISTS idx_time_rules_sc_id ON schedule_content_time_rules(schedule_content_id)');
+    console.log('マイグレーション: schedule_content_time_rules テーブル確認完了');
+
+    // 既存 DB のマイグレーション: clients テーブルに screenshot_path カラムを追加
+    // スクリーンショットサムネイル機能で使用する。カラムが存在しない場合のみ追加する。
+    try {
+      db.prepare("SELECT screenshot_path FROM clients LIMIT 1").get();
+    } catch (e) {
+      db.exec("ALTER TABLE clients ADD COLUMN screenshot_path TEXT");
+      console.log('マイグレーション: clients.screenshot_path カラム追加');
+    }
+
     // admin ユーザーのパスワードを bcrypt でハッシュ化
     // saltRounds=10 は一般的な推奨値
     const adminPassword = 'admin';

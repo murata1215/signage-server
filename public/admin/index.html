@@ -46,12 +46,23 @@
               <th>営業所</th>
               <th>状態</th>
               <th>最終通信</th>
+              <th>画面</th>
             </tr>
           </thead>
           <tbody id="clients-table">
-            <tr><td colspan="4" class="loading">読み込み中...</td></tr>
+            <tr><td colspan="5" class="loading">読み込み中...</td></tr>
           </tbody>
         </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- スクリーンショット拡大表示モーダル -->
+  <div class="modal-overlay" id="screenshot-modal" onclick="closeScreenshotModal()">
+    <div class="modal" style="max-width: 900px; padding: 8px;" onclick="event.stopPropagation()">
+      <img id="screenshot-modal-img" src="" alt="スクリーンショット" style="width: 100%; border-radius: 4px;">
+      <div class="form-actions" style="margin-top: 8px; justify-content: flex-end;">
+        <button class="btn btn-secondary btn-sm" onclick="closeScreenshotModal()">閉じる</button>
       </div>
     </div>
   </div>
@@ -91,7 +102,7 @@
         const tbody = document.getElementById('clients-table');
 
         if (clientsData.clients.length === 0) {
-          tbody.innerHTML = '<tr><td colspan="4" class="text-center">端末が登録されていません</td></tr>';
+          tbody.innerHTML = '<tr><td colspan="5" class="text-center">端末が登録されていません</td></tr>';
           return;
         }
 
@@ -107,18 +118,40 @@
 
           const officeName = officeMap[client.office_id] || '不明';
 
+          // スクリーンショットのサムネイル（キャッシュバスターとしてタイムスタンプ付与）
+          const cacheBuster = Date.now();
+          const screenshotHtml = client.screenshot_path
+            ? `<img src="/api/screenshots/${client.id}?t=${cacheBuster}" class="screenshot-thumb" alt="画面" onclick="showScreenshotModal(${client.id})">`
+            : '<div class="screenshot-placeholder">No Image</div>';
+
           return `
             <tr>
               <td>${escapeHtml(client.name)}</td>
               <td>${escapeHtml(officeName)}</td>
               <td>${statusBadge}</td>
               <td>${timeAgo(client.last_seen_at)}</td>
+              <td>${screenshotHtml}</td>
             </tr>
           `;
         }).join('');
       } catch (err) {
         console.error('ダッシュボード読み込みエラー:', err);
       }
+    }
+
+    /**
+     * スクリーンショットをモーダルで拡大表示する
+     * @param {number} clientId - 端末ID
+     */
+    function showScreenshotModal(clientId) {
+      const img = document.getElementById('screenshot-modal-img');
+      img.src = `/api/screenshots/${clientId}?t=${Date.now()}`;
+      document.getElementById('screenshot-modal').classList.add('active');
+    }
+
+    /** スクリーンショットモーダルを閉じる */
+    function closeScreenshotModal() {
+      document.getElementById('screenshot-modal').classList.remove('active');
     }
   </script>
 </body>
